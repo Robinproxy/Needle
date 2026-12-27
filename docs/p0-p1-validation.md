@@ -131,11 +131,12 @@ exceed the old high watermark. Neither boot IDs nor retries recover counters los
 before the last successful sample.
 
 Traffic cycles use the Server timezone. A managed node resets monthly on the
-renewal day, the day after it (new default), or a custom day. Renewal modes use
-day 1 when no renewal date is set. The Server clamps the original day to the
-month end before applying any one-day offset. Upgrades retain existing reset
-dates. A schedule edit keeps the current baseline until the next reset under
-the new rule. Long payment periods still reset monthly. Delayed samples use their sampled
+renewal day (default, day 1 without a renewal date) or a custom day. Short months
+use the last available day and retain the original day for later months.
+The upgrade converts next-day resets to renewal-day resets. Like a schedule
+edit, it keeps the active baseline until the next scheduled reset, including
+any manual reset in the current cycle. Long payment periods still reset monthly.
+Delayed samples use their sampled
 cycle. A new cycle starts from its first valid counter baseline; gaps spanning a
 boundary are not given a fabricated exact split. Older reports cannot reverse an
 established global identity. No automatic historic correction is run. Legacy traffic

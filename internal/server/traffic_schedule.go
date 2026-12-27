@@ -7,17 +7,9 @@ import (
 )
 
 const (
-	resetAfterRenewal = "after_renewal"
-	resetOnRenewal    = "on_renewal"
-	resetCustom       = "custom"
+	resetOnRenewal = "on_renewal"
+	resetCustom    = "custom"
 )
-
-// Retain the requested day across short months. Apply the optional one-day
-// offset after clamping, even when that moves the reset into the next month.
-type trafficSchedule struct {
-	day   int
-	after bool
-}
 
 // A permanent plan may still have a stale date from an older finite plan.
 func (a AgentRow) renewalDate() *int64 {
@@ -47,29 +39,27 @@ func (a AgentRow) resetSettings(loc *time.Location) (string, int) {
 			return resetOnRenewal, 0
 		}
 	} else if a.TrafficResetDay == nil || *a.TrafficResetDay == 1 {
-		return resetAfterRenewal, 0
+		return resetOnRenewal, 0
 	}
 	return resetCustom, *a.TrafficResetDay
 }
 
-func monthlySchedule(mode string, customDay int, expiry *int64, loc *time.Location) trafficSchedule {
+func monthlyResetDay(mode string, customDay int, expiry *int64, loc *time.Location) int {
 	if mode == resetCustom {
-		return trafficSchedule{day: customDay}
+		return customDay
 	}
 	if expiry == nil {
-		return trafficSchedule{day: 1}
+		return 1
 	}
-	return trafficSchedule{day: billingAnchor(*expiry, loc).Day(), after: mode == resetAfterRenewal}
+	return billingAnchor(*expiry, loc).Day()
 }
 
-func (s trafficSchedule) cycle(now time.Time) trafficCycle {
+// Always clamp the original day independently so a short February cannot
+// move a day-31 reset to March 28.
+func monthlyCycle(day int, now time.Time) trafficCycle {
 	y, m, _ := now.Date()
 	boundary := func(month time.Month) time.Time {
-		date := clampedMonthDay(y, month, s.day, now.Location())
-		if s.after {
-			date = date.AddDate(0, 0, 1)
-		}
-		return date
+		return clampedMonthDay(y, month, day, now.Location())
 	}
 	this := boundary(m)
 	if now.Before(this) {
@@ -96,34 +86,38 @@ func activeTrafficCycle(x execer, agentID int64, now time.Time) (trafficCycle, b
 		return trafficCycle{}, false, nil
 	}
 	mode, customDay := a.resetSettings(now.Location())
-	if mode != resetCustom && mode != resetAfterRenewal && mode != resetOnRenewal {
+	if mode != resetCustom && mode != resetOnRenewal {
 		return trafficCycle{}, false, fmt.Errorf("invalid stored traffic reset mode")
 	}
-	schedule := monthlySchedule(mode, customDay, a.renewalDate(), now.Location())
-	if schedule.day < 1 || schedule.day > 31 {
+	day := monthlyResetDay(mode, customDay, a.renewalDate(), now.Location())
+	if day < 1 || day > 31 {
 		return trafficCycle{}, false, fmt.Errorf("invalid stored traffic reset day")
 	}
 	// Calendar migrations record the original renewal date. Profile edits
 	// explicitly replace the transition and are independent of that date.
-	if start.Valid && (transitionExpiry == nil || billingAnchor(*transitionExpiry, now.Location()).Day() == schedule.day) {
+	if start.Valid && (transitionExpiry == nil || billingAnchor(*transitionExpiry, now.Location()).Day() == day) {
 		return trafficCycle{Start: start.Int64, End: end.Int64}, true, nil
 	}
-	return schedule.cycle(now), true, nil
+	return monthlyCycle(day, now), true, nil
 }
 
 // Keep the current accumulator (including its counter identity) until the
 // next new boundary. Repeated edits must keep the same original start.
-func changeTrafficSchedule(tx *sql.Tx, id int64, now time.Time, next trafficSchedule) error {
+func changeTrafficSchedule(tx *sql.Tx, id int64, now time.Time, nextDay int) error {
 	current, configured, err := activeTrafficCycle(tx, id, now)
 	if err != nil || !configured {
 		return err
 	}
-	target := next.cycle(now)
+	target := monthlyCycle(nextDay, now)
 	if current == target {
 		return nil
 	}
-	_, err = tx.Exec(`INSERT INTO traffic_cycle_transition(agent_id,billing_period,boundary,until_at)
+	return preserveTrafficCycle(tx, id, current.Start, target.End)
+}
+
+func preserveTrafficCycle(tx *sql.Tx, id, start, end int64) error {
+	_, err := tx.Exec(`INSERT INTO traffic_cycle_transition(agent_id,billing_period,boundary,until_at)
  VALUES(?,'',?,?) ON CONFLICT(agent_id) DO UPDATE SET expires_at=NULL,billing_period='',
- boundary=excluded.boundary,until_at=excluded.until_at`, id, current.Start, target.End)
+ boundary=excluded.boundary,until_at=excluded.until_at`, id, start, end)
 	return err
 }

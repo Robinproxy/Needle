@@ -107,17 +107,20 @@ const click = key=>buttons.find(button=>button.dataset.sort===key).events.click(
   ctx.fixtures=[];await ctx.loadNodes();
   assert.equal(get('no-nodes').hidden,false);
   // Monthly traffic follows the original day even on multi-year plans.
-  assert.equal(ctx.nextResetDate('2027-02-28',31,true),'2027-03-01');
-  assert.equal(ctx.nextResetDate('2028-02-28',31,false),'2028-02-29');
-  assert.equal(ctx.nextResetDate('2028-03-01',30,true),'2028-03-31');
-  assert.equal(ctx.nextResetDate('2026-12-27',26,true),'2027-01-27');
-  const schedule=fixture(2,{expires_at:'2026-12-26',billing_period:'36m',traffic_reset_mode:'after_renewal',next_traffic_reset:'2026-12-27'});
+  const options=html.match(/<select name="traffic_reset_mode"[^>]*>([\s\S]*?)<\/select>/)[1];
+  assert.deepEqual(Array.from(options.matchAll(/value="([^"]+)"/g), m=>m[1]), ['on_renewal','custom']);
+  assert.equal(ctx.nextResetDate('2027-02-27',31),'2027-02-28');
+  assert.equal(ctx.nextResetDate('2028-02-28',31),'2028-02-29');
+  assert.equal(ctx.nextResetDate('2028-02-29',31),'2028-03-31');
+  assert.equal(ctx.nextResetDate('2026-12-26',26),'2027-01-26');
+  const schedule=fixture(2,{expires_at:'2026-12-27',billing_period:'36m',next_traffic_reset:'2026-12-27'});
   ctx.openEditor(schedule);
   const mode=get('field-traffic_reset_mode'), day=get('field-traffic_reset_day');
   const preview=()=>get('traffic-reset').textContent;
   assert(day.disabled && get('custom-reset').hidden);
   assert.match(preview(),/2026-12-27/);
-  mode.value='on_renewal';mode.events.change();
+  assert.equal(mode.value,'on_renewal');
+  get('field-expires_at').value='2026-12-26';get('field-expires_at').events.input();
   assert.match(preview(),/2027-01-26/);
   get('field-expires_at').value='2027-01-28';get('field-expires_at').events.input();
   assert.match(preview(),/2026-12-28/);
@@ -136,7 +139,7 @@ const click = key=>buttons.find(button=>button.dataset.sort===key).events.click(
   assert.equal(payload.traffic_reset_mode,'custom');assert.equal(payload.traffic_reset_day,15);
   ctx.openEditor({...schedule, ...payload});
   assert.equal(mode.value,'custom');assert.equal(day.value,15);
-  mode.value='after_renewal';mode.events.change();
+  mode.value='on_renewal';mode.events.change();
   get('field-billing_period').value='forever';get('field-billing_period').events.change();
   assert.match(preview(),/2027-01-01/);
   assert.equal((await submit()).traffic_reset_day,undefined);

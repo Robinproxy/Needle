@@ -1103,7 +1103,7 @@ func trafficResetDay(period string, expiresAt *int64) (int, bool) {
 }
 
 func monthlyBoundary(day int, now time.Time) time.Time {
-	cycle := trafficSchedule{day: day}.cycle(now)
+	cycle := monthlyCycle(day, now)
 	return time.Unix(cycle.Start, 0).In(now.Location())
 }
 

@@ -121,5 +121,55 @@ func (s *Store) migrateAccountingAudit() error {
 			return err
 		}
 	}
+	if err := migrateRenewalResets(tx, s.now()); err != nil {
+		return fmt.Errorf("migrate renewal resets: %w", err)
+	}
 	return tx.Commit()
+}
+
+// Only the retired mode needs conversion. Keep the active baseline key
+// (including manual resets and any earlier schedule edits) until the next
+// renewal day. Updating the mode in this transaction makes retries safe.
+func migrateRenewalResets(tx *sql.Tx, now time.Time) error {
+	rows, err := tx.Query(`SELECT a.id, a.expires_at, a.billing_period, t.boundary
+ FROM agents a LEFT JOIN traffic_cycle_transition t
+ ON t.agent_id=a.id AND t.boundary<=? AND ?<t.until_at
+ WHERE a.traffic_reset_mode='after_renewal'`, now.Unix(), now.Unix())
+	if err != nil {
+		return err
+	}
+	type transition struct{ id, start, end int64 }
+	var changes []transition
+	for rows.Next() {
+		var a AgentRow
+		var start sql.NullInt64
+		if err := rows.Scan(&a.ID, &a.ExpiresAt, &a.BillingPeriod, &start); err != nil {
+			rows.Close()
+			return err
+		}
+		expiry := a.renewalDate()
+		if expiry == nil {
+			// Undated nodes already reset on the first, including during an edit.
+			continue
+		}
+		day := billingAnchor(*expiry, now.Location()).Day()
+		if !start.Valid {
+			// The old boundary was one calendar day after the clamped date.
+			start.Int64 = monthlyBoundary(day, now.AddDate(0, 0, -1)).AddDate(0, 0, 1).Unix()
+		}
+		changes = append(changes, transition{a.ID, start.Int64, monthlyCycle(day, now).End})
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, c := range changes {
+		if err := preserveTrafficCycle(tx, c.id, c.start, c.end); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(`UPDATE agents SET traffic_reset_mode=?, profile_revision=profile_revision+1,
+ traffic_reset_day=CASE WHEN expires_at IS NULL OR billing_period='forever' THEN 1 END
+ WHERE traffic_reset_mode='after_renewal'`, resetOnRenewal)
+	return err
 }

@@ -86,8 +86,8 @@ func nodeProfile(a AgentRow, position int, orderVersion int64, now time.Time) No
 	}
 	p.TrafficResetMode, p.TrafficResetDay = a.resetSettings(now.Location())
 	if a.ProfileManaged || a.ExpiresAt != nil || a.BillingPeriod == "forever" {
-		schedule := monthlySchedule(p.TrafficResetMode, p.TrafficResetDay, expiry, now.Location())
-		p.NextTrafficReset = time.Unix(schedule.cycle(now).End, 0).In(now.Location()).Format(time.DateOnly)
+		resetDay := monthlyResetDay(p.TrafficResetMode, p.TrafficResetDay, expiry, now.Location())
+		p.NextTrafficReset = time.Unix(monthlyCycle(resetDay, now).End, 0).In(now.Location()).Format(time.DateOnly)
 	}
 	return p
 }
@@ -155,7 +155,7 @@ func (p *NodeProfileInput) normalize(now time.Time) (*billing.Cost, *int64, int6
 		if p.TrafficResetDay < 1 || p.TrafficResetDay > 31 {
 			return nil, nil, 0, fmt.Errorf("custom reset day must be between 1 and 31")
 		}
-	case "", resetAfterRenewal, resetOnRenewal:
+	case "", resetOnRenewal:
 		if p.TrafficResetDay != 0 {
 			return nil, nil, 0, fmt.Errorf("select a custom reset before setting a day")
 		}
@@ -253,15 +253,15 @@ func (s *Store) UpdateNodeProfile(id int64, p NodeProfileInput, actor string) er
 	if p.TrafficResetMode == "" { // An editor loaded before upgrade omitted both fields.
 		p.TrafficResetMode, p.TrafficResetDay = previous.TrafficResetMode, previous.TrafficResetDay
 	}
-	schedule := monthlySchedule(p.TrafficResetMode, p.TrafficResetDay, expiry, now.Location())
-	if schedule != monthlySchedule(previous.TrafficResetMode, previous.TrafficResetDay, a.renewalDate(), now.Location()) {
-		if err := changeTrafficSchedule(tx, id, now, schedule); err != nil {
+	resetDay := monthlyResetDay(p.TrafficResetMode, p.TrafficResetDay, expiry, now.Location())
+	if resetDay != monthlyResetDay(previous.TrafficResetMode, previous.TrafficResetDay, a.renewalDate(), now.Location()) {
+		if err := changeTrafficSchedule(tx, id, now, resetDay); err != nil {
 			return err
 		}
 	}
 	var day *int
 	if p.TrafficResetMode == resetCustom || expiry == nil {
-		day = &schedule.day
+		day = &resetDay
 	}
 	encoded, _ := json.Marshal(cost)
 	if _, err := tx.Exec(`UPDATE agents SET display_name=?,note=?,provider_url=?,region=?,billing_cost=?,billing_period=?,expires_at=?,

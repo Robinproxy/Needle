@@ -392,25 +392,24 @@ function syncPeriod() {
 }
 
 // Work with the Server's calendar date, independent of the browser's timezone.
-function nextResetDate(today, day, after) {
+function nextResetDate(today, day) {
   if (!today || !Number.isInteger(day) || day < 1 || day > 31) return '';
   const [year, month] = today.split('-').map(Number);
   function boundary(m) {
     const lastDay = new Date(Date.UTC(year, m + 1, 0)).getUTCDate();
-    return new Date(Date.UTC(year, m, Math.min(day, lastDay) + Number(after))).toISOString().slice(0, 10);
+    return new Date(Date.UTC(year, m, Math.min(day, lastDay))).toISOString().slice(0, 10);
   }
   const current = boundary(month - 1);
   return current > today ? current : boundary(month);
 }
 
 function syncTrafficReset() {
-  const mode = field('traffic_reset_mode').value;
-  const custom = mode === 'custom';
+  const custom = field('traffic_reset_mode').value === 'custom';
   const date = field('expires_at');
   const day = field('traffic_reset_day');
   el('custom-reset').hidden = day.disabled = !custom;
   const anchor = custom ? Number(day.value) : date.disabled ? 1 : Number(date.value.slice(-2));
-  const next = nextResetDate(serverDate, anchor, !date.disabled && mode === 'after_renewal');
+  const next = nextResetDate(serverDate, anchor);
   const hint = !custom && date.disabled ? 'No renewal date. Resets on day 1.' : '';
   const changed = next && editingNode?.next_traffic_reset > serverDate && next !== editingNode.next_traffic_reset;
   message('traffic-reset', [next && 'Next reset · ' + next + ' · 00:00 server time', hint,
@@ -435,7 +434,7 @@ function openEditor(node) {
   validateNote();
   field('position').max = String(adminNodes.length);
   field('unlimited').checked = Number(node.monthly_traffic_limit_gb) === 0;
-  field('traffic_reset_mode').value = node.traffic_reset_mode || 'after_renewal';
+  field('traffic_reset_mode').value = node.traffic_reset_mode || 'on_renewal';
   field('traffic_reset_day').value = node.traffic_reset_day || 1;
   syncPeriod(); syncAllowance();
   el('editor-title').textContent = node.display_name || node.hostname;
