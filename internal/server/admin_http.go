@@ -207,7 +207,12 @@ func (h *Handler) handleAdmin(w http.ResponseWriter, r *http.Request) {
 			adminError(w, 500, "Could not load node profiles")
 			return
 		}
-		adminJSON(w, 200, map[string]any{"nodes": nodes, "order_version": revision})
+		now := h.now()
+		midnight := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, now.Location())
+		adminJSON(w, 200, map[string]any{
+			"nodes": nodes, "order_version": revision, "server_date": now.Format(time.DateOnly),
+			"day_remaining_ms": midnight.Sub(now).Milliseconds(),
+		})
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/admin/nodes/") && r.Method == http.MethodDelete {

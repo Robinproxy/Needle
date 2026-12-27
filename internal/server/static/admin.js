@@ -2,6 +2,8 @@
 
 let adminCSRF = '';
 let adminNodes = [];
+let serverDate = '';
+let midnightTimer = null;
 let editingNode = null;
 let deletingNode = null;
 let deleteInFlight = false;
@@ -29,6 +31,7 @@ function signedOut(text = '') {
   deletingNode = null;
   if (el('delete-dialog').open) el('delete-dialog').close();
   clearTimeout(sessionTimer);
+  clearTimeout(midnightTimer);
   el('node-list').replaceChildren();
   profileForm.reset();
   if (el('editor').open) el('editor').close();
@@ -98,6 +101,17 @@ async function loadNodes() {
   const data = await adminFetch('nodes');
   if (!Array.isArray(data.nodes) || data.nodes.some(node => !Number.isSafeInteger(node.id))) throw new Error('Invalid node list');
   adminNodes = data.nodes;
+  serverDate = data.server_date;
+  clearTimeout(midnightTimer);
+  // An eight-hour session can cross one Server midnight. Keep any draft intact.
+  if (serverDate && Number.isFinite(data.day_remaining_ms)) {
+    midnightTimer = setTimeout(() => {
+      const tomorrow = new Date(serverDate + 'T00:00:00Z');
+      tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+      serverDate = tomorrow.toISOString().slice(0, 10);
+      if (el('editor').open) syncTrafficReset();
+    }, data.day_remaining_ms + 1);
+  }
   renderNodes();
   await loadCostSettings();
 }
@@ -288,6 +302,35 @@ function syncPeriod() {
   field('expires_at').disabled = !dated;
   field('expires_at').required = !!dated;
   if (!dated) field('expires_at').value = '';
+  syncTrafficReset();
+}
+
+// Work with the Server's calendar date, independent of the browser's timezone.
+function nextResetDate(today, day, after) {
+  if (!today || !Number.isInteger(day) || day < 1 || day > 31) return '';
+  const [year, month] = today.split('-').map(Number);
+  function boundary(m) {
+    const lastDay = new Date(Date.UTC(year, m + 1, 0)).getUTCDate();
+    return new Date(Date.UTC(year, m, Math.min(day, lastDay) + Number(after))).toISOString().slice(0, 10);
+  }
+  const current = boundary(month - 1);
+  return current > today ? current : boundary(month);
+}
+
+function syncTrafficReset() {
+  const mode = field('traffic_reset_mode').value;
+  const custom = mode === 'custom';
+  const date = field('expires_at');
+  const day = field('traffic_reset_day');
+  el('custom-reset').hidden = day.disabled = !custom;
+  const anchor = custom ? Number(day.value) : date.disabled ? 1 : Number(date.value.slice(-2));
+  const next = nextResetDate(serverDate, anchor, !date.disabled && mode === 'after_renewal');
+  const hint = !custom && date.disabled ? 'No renewal date. Resets on day 1.' : '';
+  const changed = next && editingNode?.next_traffic_reset > serverDate && next !== editingNode.next_traffic_reset;
+  message('traffic-reset', [next && 'Next reset · ' + next + ' · 00:00 server time', hint,
+    changed && 'Current usage carries over until then.'].filter(Boolean).join('  '));
+  const savedDate = date.value && date.value === editingNode?.expires_at && field('billing_period').value === editingNode.billing_period;
+  message('projected-renewal', savedDate && editingNode.next_renewal >= serverDate ? 'Next scheduled renewal · ' + editingNode.next_renewal : '');
 }
 
 function syncAllowance() {
@@ -304,11 +347,11 @@ function openEditor(node) {
   validateNote();
   field('position').max = String(adminNodes.length);
   field('unlimited').checked = Number(node.monthly_traffic_limit_gb) === 0;
+  field('traffic_reset_mode').value = node.traffic_reset_mode || 'after_renewal';
+  field('traffic_reset_day').value = node.traffic_reset_day || 1;
   syncPeriod(); syncAllowance();
   el('editor-title').textContent = node.display_name || node.hostname;
   el('node-identity').textContent = 'Agent hostname: ' + node.hostname;
-  el('projected-renewal').textContent = node.next_renewal ? 'Next scheduled renewal: ' + node.next_renewal + '. The date above is the saved renewal anchor.' : '';
-  el('traffic-reset').textContent = 'Monthly reset: day ' + (node.traffic_reset_day || 1) + '. Editing billing dates keeps this reset day and accumulated usage.';
   message('profile-error', ''); el('reload-profile').hidden = true;
   if (!el('editor').open) el('editor').showModal();
 }
@@ -333,6 +376,8 @@ profileForm.addEventListener('submit', async event => {
   const payload = {version:node.version, order_version:node.order_version, position:Number(field('position').value)};
   for (const name of ['display_name','note','provider_url','region','billing_currency','billing_amount','billing_period','expires_at']) payload[name] = field(name).value;
   payload.monthly_traffic_limit_gb = field('unlimited').checked ? '0' : field('monthly_traffic_limit_gb').value;
+  payload.traffic_reset_mode = field('traffic_reset_mode').value;
+  if (payload.traffic_reset_mode === 'custom') payload.traffic_reset_day = Number(field('traffic_reset_day').value);
   el('save-profile').disabled = true; message('profile-error', '');
   try {
     await adminFetch('nodes/' + node.id, {method:'PATCH',body:JSON.stringify(payload)});
@@ -358,6 +403,9 @@ el('reload-profile').addEventListener('click', async () => {
 });
 for (const id of ['close-editor','cancel-editor']) el(id).addEventListener('click', () => el('editor').close());
 field('billing_period').addEventListener('change', syncPeriod);
+field('expires_at').addEventListener('input', syncTrafficReset);
+field('traffic_reset_mode').addEventListener('change', syncTrafficReset);
+field('traffic_reset_day').addEventListener('input', syncTrafficReset);
 field('unlimited').addEventListener('change', syncAllowance);
 function validateNote() {
   const note = field('note');

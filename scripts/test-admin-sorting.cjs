@@ -30,7 +30,7 @@ const ctx = {console,URL,AbortController,setTimeout,clearTimeout,location:{href:
   localStorage:{getItem:()=>null},window:{addEventListener(){}},
   document:{getElementById:get,documentElement:element(),querySelectorAll:()=>buttons,
     createElement:element,createDocumentFragment:element},
-  fetch:async(url,options)=>{requests.push({url,options});return {ok:true,json:async()=>({nodes:ctx.fixtures})};}};
+  fetch:async(url,options)=>{requests.push({url,options});return {ok:true,json:async()=>({nodes:ctx.fixtures,server_date:'2026-12-26',day_remaining_ms:ctx.remaining})};}};
 vm.createContext(ctx);
 vm.runInContext(source.replace(/\ncheckSession\(\);\s*$/, ''),ctx);
 const base = {billing_currency:'USD',billing_period:'1m',billing_amount:'12',next_renewal:'2026-11-10',monthly_traffic_limit_gb:'500'};
@@ -106,10 +106,56 @@ const click = key=>buttons.find(button=>button.dataset.sort===key).events.click(
   assert.deepEqual(order(),[10,9],'large allowances one byte apart must keep their order');
   ctx.fixtures=[];await ctx.loadNodes();
   assert.equal(get('no-nodes').hidden,false);
+  // Monthly traffic follows the original day even on multi-year plans.
+  assert.equal(ctx.nextResetDate('2027-02-28',31,true),'2027-03-01');
+  assert.equal(ctx.nextResetDate('2028-02-28',31,false),'2028-02-29');
+  assert.equal(ctx.nextResetDate('2028-03-01',30,true),'2028-03-31');
+  assert.equal(ctx.nextResetDate('2026-12-27',26,true),'2027-01-27');
+  const schedule=fixture(2,{expires_at:'2026-12-26',billing_period:'36m',traffic_reset_mode:'after_renewal',next_traffic_reset:'2026-12-27'});
+  ctx.openEditor(schedule);
+  const mode=get('field-traffic_reset_mode'), day=get('field-traffic_reset_day');
+  const preview=()=>get('traffic-reset').textContent;
+  assert(day.disabled && get('custom-reset').hidden);
+  assert.match(preview(),/2026-12-27/);
+  mode.value='on_renewal';mode.events.change();
+  assert.match(preview(),/2027-01-26/);
+  get('field-expires_at').value='2027-01-28';get('field-expires_at').events.input();
+  assert.match(preview(),/2026-12-28/);
+  mode.value='custom';mode.events.change();
+  assert(!day.disabled && !get('custom-reset').hidden);
+  day.value='0';day.events.input();assert.equal(preview(),'');
+  day.value='15';day.events.input();assert.match(preview(),/2027-01-15/);
+  vm.runInContext("adminCSRF = 'test-csrf';",ctx);
+  const form=get('profile-form');
+  form.reportValidity=()=>true;
+  const submit=async()=>{
+    await form.events.submit({preventDefault(){}});
+    return JSON.parse(requests.findLast(r=>r.options.method==='PATCH').options.body);
+  };
+  const payload=await submit();
+  assert.equal(payload.traffic_reset_mode,'custom');assert.equal(payload.traffic_reset_day,15);
+  ctx.openEditor({...schedule, ...payload});
+  assert.equal(mode.value,'custom');assert.equal(day.value,15);
+  mode.value='after_renewal';mode.events.change();
+  get('field-billing_period').value='forever';get('field-billing_period').events.change();
+  assert.match(preview(),/2027-01-01/);
+  assert.equal((await submit()).traffic_reset_day,undefined);
+  // Keep unsaved edits and move the preview forward when the Server crosses midnight.
+  let midnight;
+  ctx.remaining=1000;
+  ctx.setTimeout=(fn,ms)=>{if(ms===1001)midnight=fn;else return setTimeout(fn,ms);};
+  await ctx.loadNodes();
+  ctx.openEditor(schedule);
+  get('field-note').value='draft';
+  midnight();
+  assert.match(preview(),/2027-01-27/);
+  assert.doesNotMatch(preview(),/carries over/);
+  assert.equal(get('field-note').value,'draft');
+  ctx.setTimeout=setTimeout;
+  delete ctx.remaining;
   // Hiding the summary must not overwrite the remembered currency. Choosing a
   // currency again explicitly restores visibility in the same authenticated save.
   const saved=[];
-  vm.runInContext("adminCSRF = 'test-csrf';",ctx);
   ctx.adminFetch=async(route,options)=>{
     saved.push({route,...JSON.parse(options.body)});
     return {currency:'EUR',hidden:saved.at(-1).hidden,date:'2026-11-05',last_success:1};

@@ -107,8 +107,7 @@ func TestChangingResetDayDoesNotReviveTransitionWhenChangedBack(t *testing.T) {
 func TestTrafficCycleEndClampsOriginalDayInsteadOfDrifting(t *testing.T) {
 	now := time.Date(2026, 2, 28, 12, 0, 0, 0, time.UTC)
 	s, id := newTrafficTestStore(t, now, 31)
-	expiry := time.Date(2026, 1, 31, 12, 0, 0, 0, time.UTC).Unix()
-	cycle, configured, err := activeTrafficCycle(s.db, id, "1m", &expiry, now)
+	cycle, configured, err := activeTrafficCycle(s.db, id, now)
 	if err != nil || !configured || cycle.Start != time.Date(2026, 2, 28, 0, 0, 0, 0, time.UTC).Unix() || cycle.End != time.Date(2026, 3, 31, 0, 0, 0, 0, time.UTC).Unix() {
 		t.Fatalf("clamped cycle drifted: %+v configured=%v err=%v", cycle, configured, err)
 	}

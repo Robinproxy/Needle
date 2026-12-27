@@ -24,46 +24,6 @@ type trafficCycle struct {
 	End   int64
 }
 
-func activeTrafficCycle(x execer, agentID int64, period string, expiry *int64, now time.Time) (trafficCycle, bool, error) {
-	day, ok := trafficResetDay(period, expiry)
-	var fixed sql.NullInt64
-	if err := x.QueryRow("SELECT traffic_reset_day FROM agents WHERE id=?", agentID).Scan(&fixed); err != nil && err != sql.ErrNoRows {
-		return trafficCycle{}, false, err
-	}
-	if fixed.Valid {
-		if fixed.Int64 < 1 || fixed.Int64 > 31 {
-			return trafficCycle{}, false, fmt.Errorf("invalid stored traffic reset day")
-		}
-		day, ok = int(fixed.Int64), true
-	}
-	if !ok {
-		return trafficCycle{}, false, nil
-	}
-	var cycle trafficCycle
-	var transitionExpiry sql.NullInt64
-	var transitionPeriod string
-	// A date correction on upgrade must not reset an already running cycle.
-	// Renewal dates and payment periods do not alter a monthly reset day.
-	err := x.QueryRow(`SELECT boundary,until_at,expires_at,billing_period FROM traffic_cycle_transition
-	 WHERE agent_id=? AND ?<until_at AND ?>=boundary`,
-		agentID, now.Unix(), now.Unix()).Scan(&cycle.Start, &cycle.End, &transitionExpiry, &transitionPeriod)
-	if err != nil && err != sql.ErrNoRows {
-		return trafficCycle{}, false, err
-	}
-	if err == nil {
-		var expiry *int64
-		if transitionExpiry.Valid {
-			expiry = &transitionExpiry.Int64
-		}
-		if transitionDay, configured := trafficResetDay(transitionPeriod, expiry); configured && transitionDay == day {
-			return cycle, true, nil
-		}
-	}
-	start := monthlyBoundary(day, now)
-	end := clampedMonthDay(start.Year(), start.Month()+1, day, now.Location())
-	return trafficCycle{Start: start.Unix(), End: end.Unix()}, true, nil
-}
-
 func (s *Store) migrateAccountingAudit() error {
 	tx, err := s.db.Begin()
 	if err != nil {

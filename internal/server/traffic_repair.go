@@ -65,16 +65,7 @@ func (s *Store) RepairTrafficUsage(agentID, since int64, apply bool) (*TrafficRe
 		result.Reason = "strong counter identity is active; legacy replay requires manual review"
 		return result, nil
 	}
-	var expiry sql.NullInt64
-	var period string
-	if err = tx.QueryRow("SELECT expires_at,billing_period FROM agents WHERE id=?", agentID).Scan(&expiry, &period); err != nil {
-		return nil, err
-	}
-	var expiresAt *int64
-	if expiry.Valid {
-		expiresAt = &expiry.Int64
-	}
-	cycle, configured, err := activeTrafficCycle(tx, agentID, period, expiresAt, s.now())
+	cycle, configured, err := activeTrafficCycle(tx, agentID, s.now())
 	if err != nil {
 		return nil, err
 	}

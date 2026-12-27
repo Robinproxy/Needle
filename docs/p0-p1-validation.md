@@ -130,13 +130,15 @@ Driver resets without identity changes can still lose traffic until counters
 exceed the old high watermark. Neither boot IDs nor retries recover counters lost
 before the last successful sample.
 
-Payment/renewal dates and monthly reset rules remain unchanged. Monthly buckets
-use the Server timezone and the expiry day-of-month (forever: day 1); long payment
-periods do not change monthly reset frequency. Delayed samples use their sampled
+Traffic cycles use the Server timezone. A managed node resets monthly on the
+renewal day, the day after it (new default), or a custom day. Renewal modes use
+day 1 when no renewal date is set. The Server clamps the original day to the
+month end before applying any one-day offset. Upgrades retain existing reset
+dates. A schedule edit keeps the current baseline until the next reset under
+the new rule. Long payment periods still reset monthly. Delayed samples use their sampled
 cycle. A new cycle starts from its first valid counter baseline; gaps spanning a
 boundary are not given a fabricated exact split. Older reports cannot reverse an
-established global identity. Changing renewal anchors still uses existing cycle
-transition protection. No automatic historic "correction" is run. Legacy traffic
+established global identity. No automatic historic correction is run. Legacy traffic
 repair refuses established strong-identity state and requires manual review.
 
 | Database change | Purpose and lifetime |

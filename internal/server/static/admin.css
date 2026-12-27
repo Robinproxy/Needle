@@ -72,6 +72,8 @@
 .field-hint { font-size: 10px !important; margin-top: 9px; }
 .quota-fields { display: flex; align-items: flex-end; gap: 18px; }
 .quota-fields > label:first-child { flex: 1; }
+.quota-fields + .quota-fields { margin-top: 16px; }
+#custom-reset { width: 100px; }
 .admin-page .check-label { flex-direction: row; align-items: center; height: 38px; font-size: 18px; gap: 8px; cursor: pointer; }
 .check-label input { accent-color: hsl(var(--foreground)); width: 15px; height: 15px; }
 .admin-page .form-error { color: hsl(var(--destructive)); font-size: 11px; }

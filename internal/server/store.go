@@ -643,7 +643,7 @@ func (s *Store) SaveReport(r *ReportWrite) (int64, error) {
 	// fast Agent clock cannot start the next billing cycle early.
 	if r.Metric != nil && r.Metric.MissingMetrics&missingNetwork == 0 {
 		at := time.Unix(createdAt, 0).In(now.Location())
-		cycle, configured, err := activeTrafficCycle(tx, agentID, r.BillingPeriod, r.ExpiresAt, at)
+		cycle, configured, err := activeTrafficCycle(tx, agentID, at)
 		if err != nil {
 			return 0, err
 		}
@@ -687,12 +687,12 @@ func (s *Store) SaveReport(r *ReportWrite) (int64, error) {
 	return commitReport(tx, r, agentID, now)
 }
 
-const agentColumns = "id, hostname, created_at, region, expires_at, billing_period, last_seen, monthly_traffic_limit, cpu_cores, display_order, billing_cost, report_interval, realtime_interval, COALESCE(report_sample_at,0), cpu_model, os_name, arch, display_name, profile_managed, profile_revision, traffic_reset_day, note, virtualization_system, virtualization_role, provider_url"
+const agentColumns = "id, hostname, created_at, region, expires_at, billing_period, last_seen, monthly_traffic_limit, cpu_cores, display_order, billing_cost, report_interval, realtime_interval, COALESCE(report_sample_at,0), cpu_model, os_name, arch, display_name, profile_managed, profile_revision, traffic_reset_day, traffic_reset_mode, note, virtualization_system, virtualization_role, provider_url"
 
 func scanAgent(row interface{ Scan(...any) error }) (AgentRow, error) {
 	var a AgentRow
 	var cost sql.NullString
-	if err := row.Scan(&a.ID, &a.Hostname, &a.CreatedAt, &a.Region, &a.ExpiresAt, &a.BillingPeriod, &a.LastSeen, &a.MonthlyTrafficLimit, &a.CPUCores, &a.DisplayOrder, &cost, &a.ReportInterval, &a.RealtimeInterval, &a.ReportSampleAt, &a.CPUModel, &a.OSName, &a.Arch, &a.DisplayName, &a.ProfileManaged, &a.ProfileRevision, &a.TrafficResetDay, &a.Note, &a.VirtualizationSystem, &a.VirtualizationRole, &a.ProviderURL); err != nil {
+	if err := row.Scan(&a.ID, &a.Hostname, &a.CreatedAt, &a.Region, &a.ExpiresAt, &a.BillingPeriod, &a.LastSeen, &a.MonthlyTrafficLimit, &a.CPUCores, &a.DisplayOrder, &cost, &a.ReportInterval, &a.RealtimeInterval, &a.ReportSampleAt, &a.CPUModel, &a.OSName, &a.Arch, &a.DisplayName, &a.ProfileManaged, &a.ProfileRevision, &a.TrafficResetDay, &a.TrafficResetMode, &a.Note, &a.VirtualizationSystem, &a.VirtualizationRole, &a.ProviderURL); err != nil {
 		return a, err
 	}
 	if cost.Valid {
@@ -999,22 +999,10 @@ func (s *Store) GetTraffic(agentID int64) (sent, recv int64, err error) {
 }
 
 func (s *Store) GetTrafficUsage(agentID int64) (*TrafficUsage, error) {
-	var expiresAt sql.NullInt64
-	var billingPeriod string
-	err := s.db.QueryRow(
-		"SELECT expires_at, billing_period FROM agents WHERE id = ?", agentID,
-	).Scan(&expiresAt, &billingPeriod)
+	cycle, configured, err := activeTrafficCycle(s.db, agentID, s.now())
 	if err == sql.ErrNoRows {
 		return &TrafficUsage{Reason: "agent_not_found"}, nil
 	}
-	if err != nil {
-		return nil, err
-	}
-	var expiry *int64
-	if expiresAt.Valid {
-		expiry = &expiresAt.Int64
-	}
-	cycle, configured, err := activeTrafficCycle(s.db, agentID, billingPeriod, expiry, s.now())
 	if err != nil {
 		return nil, err
 	}
@@ -1078,16 +1066,7 @@ func (s *Store) GetTrafficUsage(agentID int64) (*TrafficUsage, error) {
 // after the boundary so pre-upgrade data still in the retention window is
 // preserved; a no-op until such a metric exists (retried on the next report).
 func (s *Store) EnsureTrafficBaseline(agentID, boundary int64) error {
-	var expiry sql.NullInt64
-	var period string
-	if err := s.db.QueryRow("SELECT expires_at,billing_period FROM agents WHERE id=?", agentID).Scan(&expiry, &period); err != nil {
-		return err
-	}
-	var expiresAt *int64
-	if expiry.Valid {
-		expiresAt = &expiry.Int64
-	}
-	cycle, configured, err := activeTrafficCycle(s.db, agentID, period, expiresAt, time.Unix(boundary, 0).In(s.now().Location()))
+	cycle, configured, err := activeTrafficCycle(s.db, agentID, time.Unix(boundary, 0).In(s.now().Location()))
 	if err != nil {
 		return err
 	}
@@ -1111,7 +1090,8 @@ func ensureTrafficBaseline(x execer, stampedAt, agentID int64, cycle trafficCycl
 	return err
 }
 
-// Permanent nodes use calendar months; finite nodes keep their renewal day.
+// Legacy reports supply the renewal day directly. Managed schedules use
+// the Server profile even when the Agent sends no billing information.
 func trafficResetDay(period string, expiresAt *int64) (int, bool) {
 	if period == "forever" {
 		return 1, true
@@ -1123,13 +1103,8 @@ func trafficResetDay(period string, expiresAt *int64) (int, bool) {
 }
 
 func monthlyBoundary(day int, now time.Time) time.Time {
-	y, m, _ := now.Date()
-	boundary := clampedMonthDay(y, m, day, now.Location())
-	if now.Before(boundary) {
-		// time.Date normalizes month 0 to December of the previous year.
-		boundary = clampedMonthDay(y, m-1, day, now.Location())
-	}
-	return boundary
+	cycle := trafficSchedule{day: day}.cycle(now)
+	return time.Unix(cycle.Start, 0).In(now.Location())
 }
 
 // clampedMonthDay returns midnight of the given day in y/m, clamped to the

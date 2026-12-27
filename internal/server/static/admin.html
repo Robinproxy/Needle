@@ -81,7 +81,21 @@
         <label>Payment period<select name="billing_period"><option value="">Not configured</option><option value="1m">Monthly</option><option value="3m">Quarterly</option><option value="6m">Half-yearly</option><option value="12m">Yearly</option><option value="24m">Every 2 years</option><option value="36m">Every 3 years</option><option value="forever">Permanent ♾️</option></select></label>
         <label>Renewal date<input name="expires_at" type="date"></label>
       </div><p class="field-hint">Amount covers the entire payment period. Enter 0 for free; leave empty if not configured.</p><p id="projected-renewal" class="field-hint"></p></div>
-      <div class="editor-section"><h3>Monthly traffic</h3><div class="quota-fields"><label>Upload + download allowance (GB)<input name="monthly_traffic_limit_gb" type="number" min="0.000000001" max="9000000" step="any" placeholder="♾️"></label><label class="check-label"><input name="unlimited" type="checkbox" aria-label="No monthly traffic limit">♾️</label></div><p id="traffic-reset" class="field-hint"></p></div>
+      <div class="editor-section"><h3>Monthly traffic</h3>
+        <div class="quota-fields">
+          <label>Upload + download allowance (GB)<input name="monthly_traffic_limit_gb" type="number" min="0.000000001" max="9000000" step="any" placeholder="♾️"></label>
+          <label class="check-label"><input name="unlimited" type="checkbox" aria-label="No monthly traffic limit">♾️</label>
+        </div>
+        <div class="quota-fields">
+          <label>Traffic reset<select name="traffic_reset_mode" aria-describedby="traffic-reset">
+            <option value="after_renewal">After renewal day</option>
+            <option value="on_renewal">On renewal day</option>
+            <option value="custom">Custom day</option>
+          </select></label>
+          <label id="custom-reset" hidden>Day of month<input name="traffic_reset_day" type="number" min="1" max="31" step="1" disabled required></label>
+        </div>
+        <p id="traffic-reset" class="field-hint" role="status"></p>
+      </div>
       <p id="profile-error" class="form-error" role="alert" hidden></p>
       <div class="editor-actions"><button id="reload-profile" class="admin-secondary" type="button" hidden>Reload latest</button><button id="cancel-editor" class="admin-secondary" type="button">Cancel</button><button id="save-profile" class="admin-primary" type="submit">Save settings</button></div>
     </form>

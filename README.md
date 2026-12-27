@@ -421,10 +421,12 @@ Use the actual database path. Forward the browser `Origin` unchanged through the
 | Payment period | 1 / 3 / 6 / 12 / 24 / 36 months, or permanent |
 | Renewal date | Actual next payment / top-up date, `YYYY-MM-DD`; reminders advance by period |
 | Monthly traffic allowance | Upload + download, decimal GB; `1000 GB = 1 TB`, `0` = ♾️ |
-| Monthly reset day | Read-only, pinned independently of renewal; defaults to 1 for new nodes |
+| Traffic reset | Monthly at 00:00 Server time. **After renewal day** (new nodes) starts the next day. **On renewal day** starts that day. **Custom day** uses a fixed day from 1 to 31. |
 | Cost display | Total currency: CNY / USD / EUR / GBP / CAD / HKD / JPY / AUD; Hidden hides only the top total |
 
-Billing / allowance edits do not clear usage. Short months keep the original reset day for later months. New nodes start with billing / renewal unset. Total costs use cached ECB rates; card prices and public billing data remain visible when the total is hidden.
+Traffic resets monthly even on annual plans. Without a renewal date, both renewal modes use day 1. Short months use the last day before applying the rule. Upgrades preserve existing reset dates. Edits keep accumulated usage until **Next reset**.
+
+New nodes start without billing or renewal details. Total costs use cached ECB rates. Hiding the total keeps card prices public.
 
 </details>
 

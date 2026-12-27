@@ -298,6 +298,7 @@ func TestNewManagedAgentAndProfileConflictsRollback(t *testing.T) {
 	profiles, _, _ = s.NodeProfiles()
 	p = profiles[1].NodeProfileInput
 	p.DisplayName, p.Position = "should roll back", 1
+	p.TrafficResetMode, p.TrafficResetDay = resetCustom, 16
 	if _, err := s.db.Exec(`CREATE TRIGGER fail_profile_audit BEFORE INSERT ON node_profile_audit BEGIN SELECT RAISE(ABORT,'forced'); END`); err != nil {
 		t.Fatal(err)
 	}
@@ -306,8 +307,8 @@ func TestNewManagedAgentAndProfileConflictsRollback(t *testing.T) {
 		t.Fatal("forced failure committed")
 	}
 	after, _, _ := s.NodeProfiles()
-	if !reflect.DeepEqual(before, after) {
-		t.Fatal("failed save changed profiles or order")
+	if !reflect.DeepEqual(before, after) || auditCount(t, s, "traffic_cycle_transition") != 0 {
+		t.Fatal("failed save changed profiles, order, or traffic cycle")
 	}
 }
 
@@ -552,7 +553,7 @@ func TestPinnedMonthEndAndConcurrentProfileEdits(t *testing.T) {
 		{time.Date(2027, 2, 28, 0, 0, 0, 0, time.UTC), time.Date(2027, 2, 28, 0, 0, 0, 0, time.UTC), time.Date(2027, 3, 31, 0, 0, 0, 0, time.UTC)},
 		{time.Date(2027, 3, 31, 0, 0, 0, 0, time.UTC), time.Date(2027, 3, 31, 0, 0, 0, 0, time.UTC), time.Date(2027, 4, 30, 0, 0, 0, 0, time.UTC)},
 	} {
-		cycle, ok, err := activeTrafficCycle(s.db, id, "forever", nil, date.at)
+		cycle, ok, err := activeTrafficCycle(s.db, id, date.at)
 		if err != nil || !ok || cycle.Start != date.start.Unix() || cycle.End != date.end.Unix() {
 			t.Fatal("reset day drifted", cycle, err)
 		}

@@ -94,11 +94,8 @@ func saveReportMetadata(tx *sql.Tx, r *ReportWrite, now time.Time, sampledAt int
 		r.CPUModel, r.CPUModel, r.OSName, r.OSName, r.Arch, r.Arch,
 		r.VirtualizationSystem, r.VirtualizationSystem, r.VirtualizationSystem, r.VirtualizationRole, id)
 	if err == nil && newNode && r.ServerManaged {
-		day, configured := trafficResetDay(r.BillingPeriod, r.ExpiresAt)
-		if !configured {
-			day = 1
-		}
-		_, err = tx.Exec("UPDATE agents SET profile_managed=1,traffic_reset_day=? WHERE id=?", day, id)
+		_, err = tx.Exec(`UPDATE agents SET profile_managed=1,traffic_reset_mode=?,
+ traffic_reset_day=CASE WHEN expires_at IS NULL THEN 1 END WHERE id=?`, resetAfterRenewal, id)
 	}
 	return id, true, err
 }

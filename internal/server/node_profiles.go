@@ -23,6 +23,7 @@ func (s *Store) migrateNodeProfiles() error {
 		"profile_managed INTEGER NOT NULL DEFAULT 0",
 		"profile_revision INTEGER NOT NULL DEFAULT 0",
 		"traffic_reset_day INTEGER",
+		"traffic_reset_mode TEXT NOT NULL DEFAULT ''",
 	} {
 		if _, err := s.db.Exec("ALTER TABLE agents ADD COLUMN " + definition); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
 			return err
@@ -49,16 +50,18 @@ type NodeProfileInput struct {
 	BillingPeriod         string `json:"billing_period"`
 	ExpiresAt             string `json:"expires_at"`
 	MonthlyTrafficLimitGB string `json:"monthly_traffic_limit_gb"`
+	TrafficResetMode      string `json:"traffic_reset_mode"`
+	TrafficResetDay       int    `json:"traffic_reset_day,omitempty"`
 	Position              int    `json:"position"`
 }
 
 type NodeProfile struct {
 	NodeProfileInput
-	ID              int64  `json:"id"`
-	Hostname        string `json:"hostname"`
-	Managed         bool   `json:"managed"`
-	TrafficResetDay int    `json:"traffic_reset_day"`
-	NextRenewal     string `json:"next_renewal"`
+	ID               int64  `json:"id"`
+	Hostname         string `json:"hostname"`
+	Managed          bool   `json:"managed"`
+	NextRenewal      string `json:"next_renewal"`
+	NextTrafficReset string `json:"next_traffic_reset"`
 }
 
 func nodeProfile(a AgentRow, position int, orderVersion int64, now time.Time) NodeProfile {
@@ -76,14 +79,15 @@ func nodeProfile(a AgentRow, position int, orderVersion int64, now time.Time) No
 	if p.BillingCurrency == "" {
 		p.BillingCurrency = "USD"
 	}
-	if a.ExpiresAt != nil {
-		p.ExpiresAt = billingAnchor(*a.ExpiresAt, now.Location()).Format("2006-01-02")
-		_, p.NextRenewal = calcRenewalDue(*a.ExpiresAt, a.BillingPeriod, now)
+	expiry := a.renewalDate()
+	if expiry != nil {
+		p.ExpiresAt = billingAnchor(*expiry, now.Location()).Format(time.DateOnly)
+		_, p.NextRenewal = calcRenewalDue(*expiry, a.BillingPeriod, now)
 	}
-	if a.TrafficResetDay != nil {
-		p.TrafficResetDay = *a.TrafficResetDay
-	} else {
-		p.TrafficResetDay, _ = trafficResetDay(a.BillingPeriod, a.ExpiresAt)
+	p.TrafficResetMode, p.TrafficResetDay = a.resetSettings(now.Location())
+	if a.ProfileManaged || a.ExpiresAt != nil || a.BillingPeriod == "forever" {
+		schedule := monthlySchedule(p.TrafficResetMode, p.TrafficResetDay, expiry, now.Location())
+		p.NextTrafficReset = time.Unix(schedule.cycle(now).End, 0).In(now.Location()).Format(time.DateOnly)
 	}
 	return p
 }
@@ -146,6 +150,18 @@ func (p *NodeProfileInput) normalize(now time.Time) (*billing.Cost, *int64, int6
 		value := date.Add(12 * time.Hour).Unix()
 		expiry = &value
 	}
+	switch p.TrafficResetMode {
+	case resetCustom:
+		if p.TrafficResetDay < 1 || p.TrafficResetDay > 31 {
+			return nil, nil, 0, fmt.Errorf("custom reset day must be between 1 and 31")
+		}
+	case "", resetAfterRenewal, resetOnRenewal:
+		if p.TrafficResetDay != 0 {
+			return nil, nil, 0, fmt.Errorf("select a custom reset before setting a day")
+		}
+	default:
+		return nil, nil, 0, fmt.Errorf("invalid traffic reset mode")
+	}
 	// Decimal arithmetic preserves the installer contract without float rounding.
 	parts := strings.Split(p.MonthlyTrafficLimitGB, ".")
 	if len(parts) > 2 || parts[0] == "" || len(parts[0]) > 7 {
@@ -185,6 +201,7 @@ func (s *Store) NodeProfiles() ([]NodeProfile, int64, error) {
 	if err != nil {
 		return nil, 0, err
 	}
+	now := s.now()
 	profiles := []NodeProfile{}
 	for rows.Next() {
 		a, err := scanAgent(rows)
@@ -192,7 +209,7 @@ func (s *Store) NodeProfiles() ([]NodeProfile, int64, error) {
 			rows.Close()
 			return nil, 0, err
 		}
-		profiles = append(profiles, nodeProfile(a, len(profiles)+1, revision, s.now()))
+		profiles = append(profiles, nodeProfile(a, len(profiles)+1, revision, now))
 	}
 	err = rows.Err()
 	rows.Close()
@@ -230,17 +247,26 @@ func (s *Store) UpdateNodeProfile(id int64, p NodeProfileInput, actor string) er
 	if err := tx.QueryRow("SELECT COUNT(*) FROM agents WHERE display_order<? OR (display_order=? AND id<=?)", a.DisplayOrder, a.DisplayOrder, id).Scan(&oldPosition); err != nil {
 		return err
 	}
-	before, _ := json.Marshal(nodeProfile(a, oldPosition, revision, s.now()))
-	day := 1
-	if a.TrafficResetDay != nil {
-		day = *a.TrafficResetDay
-	} else if legacyDay, configured := trafficResetDay(a.BillingPeriod, a.ExpiresAt); configured {
-		day = legacyDay
+	now := s.now()
+	previous := nodeProfile(a, oldPosition, revision, now)
+	before, _ := json.Marshal(previous)
+	if p.TrafficResetMode == "" { // An editor loaded before upgrade omitted both fields.
+		p.TrafficResetMode, p.TrafficResetDay = previous.TrafficResetMode, previous.TrafficResetDay
+	}
+	schedule := monthlySchedule(p.TrafficResetMode, p.TrafficResetDay, expiry, now.Location())
+	if schedule != monthlySchedule(previous.TrafficResetMode, previous.TrafficResetDay, a.renewalDate(), now.Location()) {
+		if err := changeTrafficSchedule(tx, id, now, schedule); err != nil {
+			return err
+		}
+	}
+	var day *int
+	if p.TrafficResetMode == resetCustom || expiry == nil {
+		day = &schedule.day
 	}
 	encoded, _ := json.Marshal(cost)
 	if _, err := tx.Exec(`UPDATE agents SET display_name=?,note=?,provider_url=?,region=?,billing_cost=?,billing_period=?,expires_at=?,
- monthly_traffic_limit=?,profile_managed=1,profile_revision=profile_revision+1,traffic_reset_day=? WHERE id=?`,
-		p.DisplayName, p.Note, p.ProviderURL, p.Region, string(encoded), p.BillingPeriod, expiry, limit, day, id); err != nil {
+ monthly_traffic_limit=?,profile_managed=1,profile_revision=profile_revision+1,traffic_reset_day=?,traffic_reset_mode=? WHERE id=?`,
+		p.DisplayName, p.Note, p.ProviderURL, p.Region, string(encoded), p.BillingPeriod, expiry, limit, day, p.TrafficResetMode, id); err != nil {
 		return err
 	}
 	if err := moveAgentTx(tx, strconv.FormatInt(id, 10), p.Position); err != nil {
@@ -253,8 +279,8 @@ func (s *Store) UpdateNodeProfile(id int64, p NodeProfileInput, actor string) er
 	if err != nil {
 		return err
 	}
-	after, _ := json.Marshal(nodeProfile(updated, p.Position, revision+1, s.now()))
-	if _, err := tx.Exec("INSERT INTO node_profile_audit(agent_id,actor,changed_at,before_json,after_json) VALUES(?,?,?,?,?)", id, actor, s.now().Unix(), string(before), string(after)); err != nil {
+	after, _ := json.Marshal(nodeProfile(updated, p.Position, revision+1, now))
+	if _, err := tx.Exec("INSERT INTO node_profile_audit(agent_id,actor,changed_at,before_json,after_json) VALUES(?,?,?,?,?)", id, actor, now.Unix(), string(before), string(after)); err != nil {
 		return err
 	}
 	if _, err := tx.Exec("DELETE FROM node_profile_audit WHERE id NOT IN (SELECT id FROM node_profile_audit ORDER BY id DESC LIMIT 200)"); err != nil {
