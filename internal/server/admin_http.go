@@ -215,26 +215,32 @@ func (h *Handler) handleAdmin(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/api/admin/nodes/") && strings.HasSuffix(r.URL.Path, "/traffic-reset") {
+		path := strings.TrimPrefix(r.URL.Path, "/api/admin/nodes/")
+		id, err := strconv.ParseInt(strings.TrimSuffix(path, "/traffic-reset"), 10, 64)
+		if err != nil || id < 1 {
+			adminError(w, 400, "Invalid node ID")
+			return
+		}
+		h.handleTrafficReset(w, r, id, session.Username)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/admin/nodes/") && r.Method == http.MethodDelete {
 		id, err := strconv.ParseInt(strings.TrimPrefix(r.URL.Path, "/api/admin/nodes/"), 10, 64)
 		if err != nil || id < 1 {
 			adminError(w, 400, "Invalid node ID")
 			return
 		}
-		var input struct {
-			Hostname     string `json:"hostname"`
-			Version      *int64 `json:"version"`
-			OrderVersion *int64 `json:"order_version"`
-		}
+		var input agentGuard
 		if !adminBody(w, r, &input) {
 			return
 		}
-		if input.Hostname == "" || input.Version == nil || input.OrderVersion == nil || *input.Version < 0 || *input.OrderVersion < 0 {
+		if !input.valid() {
 			adminError(w, 400, "Node identity and versions are required")
 			return
 		}
 		h.fullMu.Lock()
-		err = h.store.deleteAgent(id, &agentDeleteGuard{input.Hostname, *input.Version, *input.OrderVersion})
+		err = h.store.deleteAgent(id, &input)
 		if err == nil {
 			h.invalidateCommitted(id)
 		}

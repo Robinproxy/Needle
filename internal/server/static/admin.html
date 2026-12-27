@@ -81,7 +81,19 @@
         <label>Payment period<select name="billing_period"><option value="">Not configured</option><option value="1m">Monthly</option><option value="3m">Quarterly</option><option value="6m">Half-yearly</option><option value="12m">Yearly</option><option value="24m">Every 2 years</option><option value="36m">Every 3 years</option><option value="forever">Permanent ♾️</option></select></label>
         <label>Renewal date<input name="expires_at" type="date"></label>
       </div><p class="field-hint">Amount covers the entire payment period. Enter 0 for free; leave empty if not configured.</p><p id="projected-renewal" class="field-hint"></p></div>
-      <div class="editor-section"><h3>Monthly traffic</h3>
+      <div class="editor-section">
+        <div class="traffic-heading">
+          <h3>Monthly traffic</h3>
+          <details id="traffic-actions">
+            <summary aria-label="Monthly traffic actions">
+              <svg width="20" height="16" viewBox="0 0 20 16" fill="currentColor" aria-hidden="true"><circle cx="4" cy="8" r="1.5"/><circle cx="10" cy="8" r="1.5"/><circle cx="16" cy="8" r="1.5"/></svg>
+            </summary>
+            <button id="reset-traffic" type="button" aria-haspopup="dialog">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v6h6M3.5 10a9 9 0 1 1 2 8"/></svg>
+              Reset traffic now
+            </button>
+          </details>
+        </div>
         <div class="quota-fields">
           <label>Upload + download allowance (GB)<input name="monthly_traffic_limit_gb" type="number" min="0.000000001" max="9000000" step="any" placeholder="♾️"></label>
           <label class="check-label"><input name="unlimited" type="checkbox" aria-label="No monthly traffic limit">♾️</label>
@@ -95,13 +107,27 @@
           <label id="custom-reset" hidden>Day of month<input name="traffic_reset_day" type="number" min="1" max="31" step="1" disabled required></label>
         </div>
         <p id="traffic-reset" class="field-hint" role="status"></p>
+        <p id="reset-notice" class="field-hint" role="status" hidden></p>
       </div>
       <p id="profile-error" class="form-error" role="alert" hidden></p>
       <div class="editor-actions"><button id="reload-profile" class="admin-secondary" type="button" hidden>Reload latest</button><button id="cancel-editor" class="admin-secondary" type="button">Cancel</button><button id="save-profile" class="admin-primary" type="submit">Save settings</button></div>
     </form>
   </dialog>
+  <dialog id="reset-dialog" aria-labelledby="reset-title" aria-describedby="reset-identity reset-description">
+    <div class="confirm-content">
+      <h2 id="reset-title">Reset traffic?</h2>
+      <p id="reset-identity"></p>
+      <dl id="reset-details" hidden>
+        <dt>Current usage</dt><dd id="reset-usage"></dd>
+        <dt>Next reset</dt><dd id="reset-next"></dd>
+      </dl>
+      <p id="reset-description">This clears monthly usage immediately. History and the saved reset schedule stay unchanged.</p>
+      <p id="reset-status" role="status" hidden></p>
+      <div class="editor-actions"><button id="cancel-reset" class="admin-secondary" type="button" autofocus>Cancel</button><button id="confirm-reset" class="admin-danger" type="button" disabled>Reset</button></div>
+    </div>
+  </dialog>
   <dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-identity delete-description">
-    <div class="delete-content">
+    <div class="confirm-content">
       <h2 id="delete-title">Delete node?</h2>
       <p id="delete-identity"></p>
       <p id="delete-description">This permanently deletes the node, its Token, history and traffic records. The Agent itself stays installed.</p>

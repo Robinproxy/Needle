@@ -15,7 +15,7 @@ assert(source.includes('target="_blank" rel="noopener noreferrer"'));
 function element() {
   const children = new Map();
   return {textContent:'',hidden:false,value:'',dataset:{},attributes:{},events:{},
-    classList:{toggle(){}},setCustomValidity(){},reset(){},showModal(){this.open=true;},close(){this.open=false;},
+    classList:{toggle(){}},setCustomValidity(){},reset(){},focus(){this.focused=true;},showModal(){this.open=true;},close(){this.open=false;},
     setAttribute(key,value){this.attributes[key]=value;},
     addEventListener(key,listener){this.events[key]=listener;},
     querySelector(key){if(!children.has(key))children.set(key,element());return children.get(key);},
@@ -153,6 +153,53 @@ const click = key=>buttons.find(button=>button.dataset.sort===key).events.click(
   assert.equal(get('field-note').value,'draft');
   ctx.setTimeout=setTimeout;
   delete ctx.remaining;
+  // A manual reset is an independent, confirmed action. It must never submit
+  // the editor's draft or apply an old confirmation to a different cycle.
+  assert.match(html,/id="cancel-reset"[^>]*autofocus/);
+  const current={...schedule, version:3, order_version:5};
+  ctx.fixtures=[current];await ctx.loadNodes();
+  ctx.openEditor(current);
+  get('field-note').value='keep this draft';
+  const openReset=get('reset-traffic').events.click;
+  const confirmReset=get('confirm-reset');
+  const cancelReset=get('cancel-reset');
+  const guard={hostname:current.hostname,version:3,order_version:5,boundary:1795737600};
+  const state={...guard,sent:280560000000,recv:48000000000,next_reset:'2026-12-27'};
+  const writes=[];
+  let resolveWrite;
+  ctx.adminFetch=async(route,options)=>{
+    assert.equal(route,'nodes/2/traffic-reset');
+    if (!options) return state;
+    assert.equal(options.method,'POST');
+    writes.push(JSON.parse(options.body));
+    return new Promise(resolve=>{resolveWrite=resolve;});
+  };
+  await openReset();
+  assert.equal(get('reset-usage').textContent,'328.56 GB');
+  assert.equal(get('reset-next').textContent,state.next_reset);
+  cancelReset.events.click();
+  await confirmReset.events.click();
+  assert.equal(writes.length,0);
+  await openReset();
+  const saving=confirmReset.events.click();
+  await confirmReset.events.click();
+  assert(confirmReset.disabled && cancelReset.disabled);
+  assert.deepEqual(writes,[guard]);
+  resolveWrite({order_version:6});
+  await saving;
+  assert(!get('reset-dialog').open && get('editor').open);
+  assert.equal(current.order_version,6);
+  assert.equal(get('field-note').value,'keep this draft');
+  await openReset();
+  assert(confirmReset.disabled);
+  assert.match(get('reset-status').textContent,/changed/);
+  cancelReset.events.click();
+  Object.assign(state,{order_version:6,sent:0,recv:0});
+  await openReset();
+  assert(confirmReset.disabled);
+  assert.equal(get('reset-usage').textContent,'0 B');
+  cancelReset.events.click();
+  assert.deepEqual(writes,[guard]);
   // Hiding the summary must not overwrite the remembered currency. Choosing a
   // currency again explicitly restores visibility in the same authenticated save.
   const saved=[];
@@ -170,5 +217,5 @@ const click = key=>buttons.find(button=>button.dataset.sort===key).events.click(
   assert.deepEqual(saved[1],{route:'cost-display',currency:'EUR',hidden:false});
   assert.equal(get('display-currency').value,'EUR');
   assert.match(html, /<option value="hidden">Hidden<\/option>/);
-  console.log('Admin checks passed: same-page refresh, three sorting modes, exact values, unchanged positions, correct editor selection, and safe optional provider links.');
+  console.log('Admin checks passed: refresh, sorting, provider links, reset schedules, manual confirmation, duplicate prevention and draft preservation.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

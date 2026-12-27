@@ -17,6 +17,7 @@ func (s *Store) migrateTrafficAccounting() error {
 	for _, definition := range []string{
 		"accounting_version INTEGER NOT NULL DEFAULT 0",
 		"last_uptime INTEGER", "last_sample_at INTEGER",
+		"manual_reset_at INTEGER",
 		"counter_epoch INTEGER NOT NULL DEFAULT 0",
 		"boot_id TEXT NOT NULL DEFAULT ''", "network_scope_id TEXT NOT NULL DEFAULT ''",
 	} {
@@ -156,9 +157,9 @@ func addTrafficUsage(usage, delta int64) (int64, error) {
 func accumulateTrafficUsage(x execer, stampedAt, agentID int64, cycle trafficCycle, m *MetricRow) error {
 	var baseSent, baseRecv, epoch int64
 	var bootID, scopeID string
-	var usageSent, usageRecv, lastSent, lastRecv, lastUptime, lastAt sql.NullInt64
-	err := x.QueryRow(`SELECT total_sent,total_recv,usage_sent,usage_recv,last_sent,last_recv,last_uptime,last_sample_at,counter_epoch,boot_id,network_scope_id
-  FROM traffic_baselines WHERE agent_id=? AND boundary=?`, agentID, cycle.Start).Scan(&baseSent, &baseRecv, &usageSent, &usageRecv, &lastSent, &lastRecv, &lastUptime, &lastAt, &epoch, &bootID, &scopeID)
+	var usageSent, usageRecv, lastSent, lastRecv, lastUptime, lastAt, resetAt sql.NullInt64
+	err := x.QueryRow(`SELECT total_sent,total_recv,usage_sent,usage_recv,last_sent,last_recv,last_uptime,last_sample_at,counter_epoch,boot_id,network_scope_id,manual_reset_at
+  FROM traffic_baselines WHERE agent_id=? AND boundary=?`, agentID, cycle.Start).Scan(&baseSent, &baseRecv, &usageSent, &usageRecv, &lastSent, &lastRecv, &lastUptime, &lastAt, &epoch, &bootID, &scopeID, &resetAt)
 	if err == sql.ErrNoRows {
 		return nil
 	}
@@ -239,6 +240,11 @@ func accumulateTrafficUsage(x execer, stampedAt, agentID int64, cycle trafficCyc
 		}
 		state = trafficCounterState{Sent: lastSent.Int64, Recv: lastRecv.Int64, Uptime: lastUptime.Int64, SampleAt: lastAt.Int64, Epoch: epoch, BootID: bootID, ScopeID: scopeID}
 		ds, dr := state.consume(m)
+		// A queued sample can advance the trusted counters up to the reset
+		// without putting pre-reset traffic back into the new totals.
+		if resetAt.Valid && m.CreatedAt <= resetAt.Int64 {
+			ds, dr = 0, 0
+		}
 		sent, err = addTrafficUsage(usageSent.Int64, ds)
 		if err != nil {
 			return err

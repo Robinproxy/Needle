@@ -5,6 +5,7 @@ let adminNodes = [];
 let serverDate = '';
 let midnightTimer = null;
 let editingNode = null;
+let pendingReset = null;
 let deletingNode = null;
 let deleteInFlight = false;
 let sessionTimer = null;
@@ -28,6 +29,8 @@ function signedOut(text = '') {
   adminCSRF = '';
   adminNodes = [];
   editingNode = null;
+  pendingReset = null;
+  if (el('reset-dialog').open) el('reset-dialog').close();
   deletingNode = null;
   if (el('delete-dialog').open) el('delete-dialog').close();
   clearTimeout(sessionTimer);
@@ -297,6 +300,89 @@ el('confirm-delete').addEventListener('click', async () => {
   }
 });
 
+const trafficActions = el('traffic-actions');
+const resetDialog = el('reset-dialog');
+window.addEventListener('click', event => {
+  if (trafficActions.open && !trafficActions.contains(event.target)) trafficActions.open = false;
+});
+trafficActions.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && trafficActions.open) {
+    event.preventDefault();
+    trafficActions.open = false;
+    trafficActions.querySelector('summary').focus();
+  }
+});
+
+function usageText(bytes) {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB'];
+  let i = 0;
+  while (bytes >= 1000 && i < units.length - 1) { bytes /= 1000; i++; }
+  return Number(bytes.toFixed(2)) + ' ' + units[i];
+}
+
+el('reset-traffic').addEventListener('click', async () => {
+  trafficActions.open = false;
+  if (!adminCSRF || !editingNode || resetDialog.open || el('save-profile').disabled) return;
+  const node = editingNode;
+  const request = {path:'nodes/' + node.id + '/traffic-reset', node};
+  pendingReset = request;
+  message('reset-notice', '');
+  message('reset-identity', node.display_name ? node.display_name + ' · ' + node.hostname : node.hostname);
+  el('reset-details').hidden = true;
+  el('confirm-reset').disabled = true;
+  el('cancel-reset').disabled = false;
+  message('reset-status', 'Loading current usage…');
+  trafficActions.querySelector('summary').focus();
+  resetDialog.showModal();
+  try {
+    const data = await adminFetch(request.path);
+    if (pendingReset !== request) return;
+    if (data.hostname !== node.hostname || data.version !== node.version || data.order_version !== node.order_version) {
+      throw new Error('Node settings changed. Reload before resetting.');
+    }
+    el('reset-usage').textContent = usageText(data.sent + data.recv);
+    el('reset-next').textContent = data.next_reset;
+    el('reset-details').hidden = false;
+    if (!data.sent && !data.recv) {
+      message('reset-status', 'Monthly usage is already zero.');
+      return;
+    }
+    request.confirm = {hostname:node.hostname, version:node.version, order_version:node.order_version, boundary:data.boundary};
+    message('reset-status', '');
+    el('confirm-reset').disabled = false;
+  } catch (error) {
+    if (pendingReset === request) message('reset-status', error.message);
+  }
+});
+el('cancel-reset').addEventListener('click', () => {
+  if (!pendingReset?.saving) { pendingReset = null; resetDialog.close(); }
+});
+resetDialog.addEventListener('cancel', event => {
+  if (pendingReset?.saving) event.preventDefault();
+  else pendingReset = null;
+});
+el('confirm-reset').addEventListener('click', async () => {
+  const request = pendingReset;
+  if (!request?.confirm || request.saving || !adminCSRF || request.node !== editingNode) return;
+  request.saving = true;
+  el('confirm-reset').disabled = el('cancel-reset').disabled = true;
+  try {
+    const result = await adminFetch(request.path, {method:'POST', body:JSON.stringify(request.confirm)});
+    if (pendingReset !== request) return;
+    // Only the global revision changed. Keep unsaved profile fields intact.
+    for (const node of adminNodes) node.order_version = result.order_version;
+    pendingReset = null;
+    resetDialog.close();
+    message('reset-notice', 'Monthly traffic reset to zero.');
+  } catch (error) {
+    if (pendingReset !== request) return;
+    pendingReset = null;
+    el('cancel-reset').disabled = false;
+    message('reset-status', error.status ? error.message : 'Could not confirm the reset. Reopen to check current usage.');
+    el('cancel-reset').focus();
+  }
+});
+
 function syncPeriod() {
   const dated = field('billing_period').value && field('billing_period').value !== 'forever';
   field('expires_at').disabled = !dated;
@@ -342,6 +428,8 @@ function syncAllowance() {
 
 function openEditor(node) {
   editingNode = node;
+  trafficActions.open = false;
+  message('reset-notice', '');
   profileForm.reset();
   for (const name of ['display_name','note','provider_url','region','position','billing_currency','billing_amount','billing_period','expires_at','monthly_traffic_limit_gb']) field(name).value = node[name] ?? '';
   validateNote();

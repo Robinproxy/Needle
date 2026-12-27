@@ -91,11 +91,16 @@ func (s *Store) RepairTrafficUsage(agentID, since int64, apply bool) (*TrafficRe
 	if err != nil {
 		return nil, err
 	}
-	err = tx.QueryRow("SELECT usage_sent,usage_recv FROM traffic_baselines WHERE agent_id=? AND boundary=?", agentID, result.Boundary).Scan(&result.BeforeSent, &result.BeforeRecv)
+	var manuallyReset bool
+	err = tx.QueryRow("SELECT usage_sent,usage_recv,manual_reset_at IS NOT NULL FROM traffic_baselines WHERE agent_id=? AND boundary=?", agentID, result.Boundary).Scan(&result.BeforeSent, &result.BeforeRecv, &manuallyReset)
 	if err != nil {
 		return nil, err
 	}
 	result.AfterSent, result.AfterRecv = result.BeforeSent, result.BeforeRecv
+	if manuallyReset {
+		result.Reason = "traffic was manually reset after the legacy snapshot"
+		return result, nil
+	}
 	if repairedAt.Valid {
 		result.AlreadyRepaired = true
 		result.Reason = "legacy correction was already applied"

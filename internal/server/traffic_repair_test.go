@@ -125,6 +125,7 @@ func TestTrafficRepairRefusesUnprovenCorrections(t *testing.T) {
 		{"missing tail", "DELETE FROM metrics WHERE id=(SELECT MAX(id) FROM metrics)"},
 		{"partial manual correction", "UPDATE traffic_baselines SET usage_sent=usage_sent-1"},
 		{"manual correction", "UPDATE traffic_baselines SET usage_sent=214711777781,usage_recv=227579795093"},
+		{"usage accumulated again after manual reset", "UPDATE traffic_baselines SET manual_reset_at=updated_at,usage_sent=usage_sent+1"},
 		{"unknown prefix counters", "UPDATE traffic_accounting_legacy SET usage_sent=1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

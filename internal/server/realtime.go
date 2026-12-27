@@ -42,6 +42,10 @@ func defaultReportInterval(value int) int {
 	return value
 }
 
+func reportStaleAfter(interval int) int {
+	return max(120, 3*defaultReportInterval(interval)+15)
+}
+
 func (l *liveState) broadcastLocked(event nodeEvent) {
 	for client := range l.clients {
 		select {
@@ -162,17 +166,16 @@ func (h *Handler) nodeSnapshot(a AgentRow) (*agentWithMetric, error) {
 	}
 	seen := result.Live.ReceivedAt
 	result.Agent.LastSeen = &seen
-	interval := defaultReportInterval(a.ReportInterval)
-	onlineInterval := interval
+	onlineInterval := a.ReportInterval
 	if a.RealtimeInterval > 0 {
 		onlineInterval = a.RealtimeInterval
 	}
-	result.Live.OfflineAfter = max(120, 3*onlineInterval+15)
+	result.Live.OfflineAfter = reportStaleAfter(onlineInterval)
 	historyAt := result.Live.LastFullReportAt
 	if result.Live.LastFullSampleAt > 0 {
 		historyAt = min(historyAt, result.Live.LastFullSampleAt)
 	}
-	result.Live.HistoryStale = h.now().Unix()-historyAt > int64(max(120, 3*interval+15))
+	result.Live.HistoryStale = h.now().Unix()-historyAt > int64(reportStaleAfter(a.ReportInterval))
 	return result, nil
 }
 

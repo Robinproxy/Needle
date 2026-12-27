@@ -145,6 +145,7 @@ repair refuses established strong-identity state and requires manual review.
 |---|---|
 | `report_receipts` + age index | Transactional report digest/ACK evidence; 48h retention |
 | `traffic_baselines.boot_id`, `.network_scope_id` | Per-cycle identity with existing usage/high-watermark fields |
+| `traffic_baselines.manual_reset_at` | Last manual reset in this cycle. Delayed samples through that second can advance counters without adding usage. Legacy repair skips the reset cycle. |
 | `traffic_counter_identity` | One current identity/sample timestamp/reason per node |
 | `traffic_boot_epochs` | Reject return to observed old boots; at most 64/node, old evidence cleaned after 48h except current boot |
 | `admin_revision` | Persisted invalidation for external CLI revocation/deletion/legacy repair |

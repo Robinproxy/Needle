@@ -422,6 +422,7 @@ Use the actual database path. Forward the browser `Origin` unchanged through the
 | Renewal date | Actual next payment / top-up date, `YYYY-MM-DD`; reminders advance by period |
 | Monthly traffic allowance | Upload + download, decimal GB; `1000 GB = 1 TB`, `0` = ♾️ |
 | Traffic reset | Monthly at 00:00 Server time. **After renewal day** (new nodes) starts the next day. **On renewal day** starts that day. **Custom day** uses a fixed day from 1 to 31. |
+| Reset traffic now | **Monthly traffic → ··· → Reset traffic now → Reset**. Clears this node’s upload and download usage immediately. Keeps history, allowance and the saved schedule. Requires a recent full network report. |
 | Cost display | Total currency: CNY / USD / EUR / GBP / CAD / HKD / JPY / AUD; Hidden hides only the top total |
 
 Traffic resets monthly even on annual plans. Without a renewal date, both renewal modes use day 1. Short months use the last day before applying the rule. Upgrades preserve existing reset dates. Edits keep accumulated usage until **Next reset**.
